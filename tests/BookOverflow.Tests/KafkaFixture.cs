@@ -1,3 +1,4 @@
+using Deployagram.Kafka;
 using Confluent.Kafka;
 using Confluent.Kafka.Admin;
 using DotNet.Testcontainers.Builders;
@@ -12,7 +13,7 @@ namespace BookOverflow.Tests;
 /// Starts a Kafka broker (KRaft) and a Confluent Schema Registry once for the test run, on a Docker network of their own, and
 /// creates the topic. The tests reach them on 127.0.0.1; containers on the network reach them by their aliases.
 /// </summary>
-public sealed class KafkaFixture : IAsyncLifetime
+public sealed class KafkaFixture : IKafkaBroker, IKafkaSchemaRegistry
 {
     private const string BrokerAlias = "kafka";
     private const string BrokerNetworkAddress = "kafka:29092";
@@ -38,7 +39,7 @@ public sealed class KafkaFixture : IAsyncLifetime
     /// <summary>The Schema Registry as containers on that network reach it.</summary>
     public string NetworkSchemaRegistryUrl => $"http://{RegistryAlias}:{RegistryPort}";
 
-    public async ValueTask InitializeAsync()
+    public async Task InitializeAsync()
     {
         _network = new NetworkBuilder().Build();
         await _network.CreateAsync();
@@ -72,7 +73,7 @@ public sealed class KafkaFixture : IAsyncLifetime
         });
     }
 
-    public async ValueTask DisposeAsync()
+    public async Task DisposeAsync()
     {
         if (_registry != null)
         {

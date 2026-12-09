@@ -3,6 +3,8 @@ using Avro.Generic;
 using Confluent.Kafka;
 using Confluent.SchemaRegistry;
 using Confluent.SchemaRegistry.Serdes;
+using Deployagram.Core;
+using Deployagram.WireMock;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
@@ -10,7 +12,7 @@ using Xunit;
 
 namespace BookOverflow.Tests;
 
-public sealed class BookOverflowResourceTest(KafkaFixture kafka)
+public sealed class BookOverflowResourceTest(BookOverflowRunFixture run)
 {
     private static readonly string BookJson = """{"name":"Refactoring","edition":"1st","format":"paperback","authors":["Fowler Martin","Beck Kent"]}""";
 
@@ -18,6 +20,7 @@ public sealed class BookOverflowResourceTest(KafkaFixture kafka)
     public async Task CallCForBook()
     {
         using var classicBooks = WireMockServer.Start();
+        new WireMockRecorder(run.Logger!, "BookOverflow", "ClassicBooks").Attach(classicBooks);
         GivenClassicBooksHasABook(classicBooks);
 
         var response = await WhenAReaderAsksForABook(classicBooks);
@@ -34,17 +37,17 @@ public sealed class BookOverflowResourceTest(KafkaFixture kafka)
             .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json").WithBody(BookJson));
     }
 
-    // When: a reader asks BookOverflow over HTTP for a suggestion for their email.
+    // When: AliceA calls BookOverflow over HTTP for a suggestion for the reader's email.
     private async Task<(int Status, string Body)> WhenAReaderAsksForABook(WireMockServer classicBooks)
     {
-        await using var app = await BookOverflowTestServer.StartAsync(new Uri(classicBooks.Url!), kafka);
-        var url = $"{app.Url}BookOverflow/suggestion?email={Uri.EscapeDataString(BookOverflowEnvironment.Email)}";
+        await using var app = await BookOverflowTestServer.StartAsync(new Uri(classicBooks.Url!), run);
+        var url = new Uri($"{app.Url}BookOverflow/suggestion?email={Uri.EscapeDataString(BookOverflowEnvironment.Email)}");
         using var http = new HttpClient();
-        using var response = await http.GetAsync(url);
-        return ((int)response.StatusCode, await response.Content.ReadAsStringAsync());
+        var result = await Inbound.GetAsync(run.Logger!, http, BookOverflowEnvironment.Caller, BookOverflowEnvironment.CalleeName, url);
+        return (result.Status, result.Body);
     }
 
-    // Then: the reader gets the book back, as JSON.
+    // Then: AliceA gets the book back, as JSON.
     private static void ThenTheReaderGetsTheBook((int Status, string Body) response)
     {
         Assert.Equal(200, response.Status);
@@ -54,6 +57,7 @@ public sealed class BookOverflowResourceTest(KafkaFixture kafka)
     // Then: the suggestion for the reader is on the topic, as an Avro message.
     private void ThenTheSuggestionIsPublished()
     {
+        var kafka = run.Kafka;
         using var registry = new CachedSchemaRegistryClient(new SchemaRegistryConfig { Url = kafka.SchemaRegistryUrl });
         using var consumer = new ConsumerBuilder<string, byte[]>(new ConsumerConfig
             {
